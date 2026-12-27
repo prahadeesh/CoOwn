@@ -17,6 +17,9 @@ services:
     environment:
       DATABASE_URL: postgres://coown:${DB_PASSWORD:-devpassword}@db:5432/coown
       JWT_SECRET: ${JWT_SECRET:-change_this_dev_secret}
+      SESSION_SECRET: ${SESSION_SECRET:-change_this_dev_session_secret}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      COOWN_BOOTSTRAP_ADMIN_EMAILS: ${COOWN_BOOTSTRAP_ADMIN_EMAILS:-coownprop@gmail.com}
       UPLOAD_DIR: /app/uploads
       SMTP_HOST: mailpit
       SMTP_PORT: 1025
