@@ -32,19 +32,23 @@ function App(){const[token,setToken]=useState(localStorage.getItem('coown_token'
    init();
  },[token]);
  const beginGoogleSignIn=async()=>{
-   if(!googleConfig?.google_oauth_ready){setError('Google OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, then restart the API.');return}
-   const randomBytes=crypto.getRandomValues(new Uint8Array(32));
-   const state=Array.from(randomBytes,b=>b.toString(16).padStart(2,'0')).join('');
-   const codeVerifier=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
-   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(codeVerifier));
-   const codeChallenge=btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-   const params=new URLSearchParams(location.search),invitationToken=params.get('platform_invite')||params.get('invite');
-   sessionStorage.setItem('coown_google_state',state);
-   sessionStorage.setItem('coown_google_code_verifier',codeVerifier);
-   if(invitationToken)sessionStorage.setItem('coown_google_invitation',invitationToken);
-   else sessionStorage.removeItem('coown_google_invitation');
-   const query=new URLSearchParams({client_id:googleConfig.google_client_id,redirect_uri:googleConfig.google_redirect_uri,response_type:'code',scope:'openid email profile',state,prompt:'select_account',code_challenge:codeChallenge,code_challenge_method:'S256'});
-   location.assign('https://accounts.google.com/o/oauth2/v2/auth?'+query.toString());
+   try{
+     setError('');
+     if(!googleConfig?.google_oauth_ready)throw Error('Google OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, then restart the API.');
+     if(!globalThis.crypto?.subtle)throw Error('Google sign-in requires a secure connection (HTTPS or localhost).');
+     const randomBytes=crypto.getRandomValues(new Uint8Array(32));
+     const state=Array.from(randomBytes,b=>b.toString(16).padStart(2,'0')).join('');
+     const codeVerifier=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
+     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(codeVerifier));
+     const codeChallenge=btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+     const params=new URLSearchParams(location.search),invitationToken=params.get('platform_invite')||params.get('invite');
+     sessionStorage.setItem('coown_google_state',state);
+     sessionStorage.setItem('coown_google_code_verifier',codeVerifier);
+     if(invitationToken)sessionStorage.setItem('coown_google_invitation',invitationToken);
+     else sessionStorage.removeItem('coown_google_invitation');
+     const query=new URLSearchParams({client_id:googleConfig.google_client_id,redirect_uri:googleConfig.google_redirect_uri,response_type:'code',scope:'openid email profile',state,prompt:'select_account',code_challenge:codeChallenge,code_challenge_method:'S256'});
+     location.assign('https://accounts.google.com/o/oauth2/v2/auth?'+query.toString());
+   }catch(e){setError(e.message||'Unable to start Google sign-in.')}
  };
  const searchMatch=(...parts)=>!screenSearch.trim()||parts.some(x=>String(x??'').toLowerCase().includes(screenSearch.trim().toLowerCase()));
  const update=(k,v)=>setForm(f=>({...f,[k]:v}));const open=(name,defaults={})=>{setForm(defaults);setModal(name);setError('')};const submit=async(type,payload)=>{try{
