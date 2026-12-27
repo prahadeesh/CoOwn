@@ -12,19 +12,29 @@ function App(){const[token,setToken]=useState(localStorage.getItem('coown_token'
      try{
        const config=await api('/auth/config');
        if(!config.google_client_id)return;
-       const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.defer=true;
-       script.onload=()=>window.google.accounts.id.initialize({
-         client_id:config.google_client_id,
-         callback:async response=>{
-           try{
-             const params=new URLSearchParams(location.search);
-             const invitationToken=params.get('platform_invite')||params.get('invite')||null;
-             const result=await api('/auth/google','POST',{credential:response.credential,invitation_token:invitationToken});
-             localStorage.setItem('coown_token',result.token);setToken(result.token);setError('');
-           }catch(e){setError(e.message)}
-         }
-       });
-       document.head.appendChild(script);
+       const renderButton=()=>{
+         window.google.accounts.id.initialize({
+           client_id:config.google_client_id,
+           callback:async response=>{
+             try{
+               const params=new URLSearchParams(location.search);
+               const invitationToken=params.get('platform_invite')||params.get('invite')||null;
+               const result=await api('/auth/google','POST',{credential:response.credential,invitation_token:invitationToken});
+               localStorage.setItem('coown_token',result.token);setToken(result.token);setError('');
+             }catch(e){setError(e.message)}
+           }
+         });
+         const button=document.getElementById('google-signin');
+         if(button){button.replaceChildren();window.google.accounts.id.renderButton(button,{theme:'outline',size:'large',text:'continue_with',shape:'rectangular',width:320})}
+       };
+       if(window.google?.accounts?.id)renderButton();
+       else{
+         const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.defer=true;
+         script.onload=()=>{
+           renderButton();
+         };
+         document.head.appendChild(script);
+       }
      }catch(e){setError(e.message)}
    };
    init();
@@ -93,7 +103,7 @@ function App(){const[token,setToken]=useState(localStorage.getItem('coown_token'
    }
  };
  const filtered=ownerRows.filter(x=>!filter||x.user_id===filter);const totalScheduled=ins.reduce((s,x)=>s+Number(x.amount),0),totalPaid=pays.reduce((s,x)=>s+Number(x.amount),0),totalAllocated=alloc.reduce((s,x)=>s+Number(x.amount),0);
- if(!token)return <main className="auth"><div className="auth-card"><div className="brand">◈ CoOwn</div><h1>Own together. Stay in balance.</h1><p>CoOwn uses invitation-only access and Google sign-in.</p>{new URLSearchParams(location.search).has('platform_invite')&&<div className="notice">Accept your platform invitation by signing in with the invited Google email.</div>}{new URLSearchParams(location.search).has('invite')&&<div className="notice">Sign in with Google to accept this property invitation.</div>}<div id="google-signin"><button className="primary" onClick={()=>window.google?.accounts.id.prompt()}>Continue with Google</button></div>{error&&<div className="error">{error}</div>}</div></main>;
+ if(!token)return <main className="auth"><div className="auth-card"><div className="brand">◈ CoOwn</div><h1>Own together. Stay in balance.</h1><p>CoOwn uses invitation-only access and Google sign-in.</p>{new URLSearchParams(location.search).has('platform_invite')&&<div className="notice">Accept your platform invitation by signing in with the invited Google email.</div>}{new URLSearchParams(location.search).has('invite')&&<div className="notice">Sign in with Google to accept this property invitation.</div>}<div id="google-signin"></div>{error&&<div className="error">{error}</div>}</div></main>;
  const nav=me?.platform_role==='Platform Admin'?['Overview','Properties','Members','Schedules','Payments','Allocations','Settlements','Approvals','Audit','Reminders','User Management']:['Overview','Properties','Members','Schedules','Payments','Allocations','Settlements','Approvals','Audit','Reminders'];
  return <div className="layout"><aside><div className="brand">◈ CoOwn</div><small>SHARED PROPERTY</small><nav>{nav.map(n=><button key={n} className={tab===n?'active':''} onClick={()=>{setTab(n);setScreenSearch('')}}>{n}</button>)}</nav> <div className="sidebar-bottom">{me?.name}<button onClick={async()=>{try{await api('/auth/logout','POST',{})}catch{}localStorage.removeItem('coown_token');setToken(null)}}>Sign out</button></div></aside><main className="main"><header><div><div className="eyebrow">PROPERTY WORKSPACE</div><h1>{tab}</h1><p className="page-description">{{Overview:'My personal position across co-owned properties',Properties:'Browse properties and review each owner’s contributions',Members:'Co-owners, ownership shares and invitations',Schedules:'Scheduled installments and outstanding amounts',Payments:'Approved transfers and proof documents',Allocations:'How payments are applied to installments',Settlements:'Advances and reimbursements between co-owners',Approvals:'Review changes and approval status',Audit:'Recorded actions and financial history',Reminders:'Installment reminder delivery'}[tab]}</p></div><div className="head-actions">{!['Overview','Properties','Approvals'].includes(tab)&&<label className="workspace-picker">Property <select aria-label="Current property" value={selected} onChange={e=>{setSelected(e.target.value);setDetail(null);setOwnerDetail('')}}>{properties.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>}{['Payments','Schedules','Settlements','Approvals','Audit','Reminders'].includes(tab)&&<input className="screen-search" type="search" aria-label={'Search '+tab.toLowerCase()} placeholder={'Search '+tab.toLowerCase()} value={screenSearch} onChange={e=>setScreenSearch(e.target.value)}/>}<button onClick={refresh} title="Refresh current data">↻ Refresh</button> {['Overview','Properties'].includes(tab)&&<button className="primary" onClick={()=>open('property',{currency:'EUR',owners:[{user_id:me.id,bps:10000}],quorum:1})}>+ New property</button>}</div></header>{new URLSearchParams(location.search).has('invite')&&<button className="primary" onClick={()=>action(async()=>{await api('/invitations/accept','POST',{token:new URLSearchParams(location.search).get('invite')});history.replaceState({},'',location.pathname);setNotice('Invitation accepted')})}>Accept invitation</button>}{notice&&<div className="notice" onClick={()=>setNotice('')}>{notice} ×</div>}{error&&<div className="error" onClick={()=>setError('')}>{error} ×</div>}
  {!detail&&tab!=='User Management'?<section className="panel"><h2>Welcome to CoOwn</h2><p>Create a sole-owned property or add joint co-owners with ownership totaling 100%.</p><button className="primary" onClick={()=>open('property',{currency:'EUR',owners:[{user_id:me.id,bps:10000}],quorum:1})}>Create property</button></section>:<>
