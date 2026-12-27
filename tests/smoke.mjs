@@ -14,6 +14,8 @@ async function request(path, method = 'GET', body) {
 
 const protectedRequest = await request('/properties');
 assert.equal(protectedRequest.status, 401);
+const ownerDirectory = await request('/users/eligible-owners');
+assert.equal(ownerDirectory.status, 401, 'eligible property owners must require authentication');
 
 for (const path of ['/auth/register', '/auth/login', '/auth/request-reset', '/auth/reset']) {
   const response = await request(path, 'POST', {});
