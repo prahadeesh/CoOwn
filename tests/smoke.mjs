@@ -22,5 +22,13 @@ for (const path of ['/auth/register', '/auth/login', '/auth/request-reset', '/au
 
 const config = await request('/auth/config');
 assert.equal(config.status, 200);
+assert.equal(typeof config.body.google_oauth_ready, 'boolean');
+assert.equal(typeof config.body.google_redirect_uri, 'string');
 
-console.log('PASS: protected API rejects unauthenticated access and legacy password endpoints are disabled');
+if (!config.body.google_oauth_ready) {
+  const unavailable = await request('/auth/google/code', 'POST', {});
+  assert.equal(unavailable.status, 400);
+  assert.match(unavailable.body.error, /Google OAuth code flow is not configured/);
+}
+
+console.log('PASS: protected API rejects unauthenticated access, legacy password endpoints are disabled, and Google OAuth readiness is reported');

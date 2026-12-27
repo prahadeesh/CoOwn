@@ -5,11 +5,11 @@ This is a **development build**, not a production-ready financial system. It use
 ## Start from scratch
 
 1. Install Docker Desktop with Docker Compose.
-2. Copy `.env.example` to `.env`, set `GOOGLE_CLIENT_ID`, and replace the example secrets.
+2. Copy `.env.example` to `.env`, set the Google OAuth client ID and client secret, and replace the example secrets.
 3. Since old development data need not be preserved, run `docker compose down -v` only when you explicitly approve erasing the previous CoOwn database and uploaded files.
 4. Run `docker compose up --build -d`.
 5. Open http://localhost:3000; Mailpit: http://localhost:8025.
-6. Configure a Google OAuth web client for `http://localhost:3000`, set `GOOGLE_CLIENT_ID`, and sign in as `coownprop@gmail.com` to activate the bootstrap administrator. Invite additional users from User Management.
+6. Configure a Google OAuth web client with `http://localhost:3000` as an authorized JavaScript origin and `http://localhost:3000/auth/callback` as an authorized redirect URI. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then sign in as `coownprop@gmail.com` to activate the bootstrap administrator. Invite additional users from User Management.
 
 ## Main flows
 

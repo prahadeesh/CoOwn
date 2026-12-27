@@ -19,6 +19,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:-change_this_dev_secret}
       SESSION_SECRET: ${SESSION_SECRET:-change_this_dev_session_secret}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:3000/auth/callback}
       COOWN_BOOTSTRAP_ADMIN_EMAILS: ${COOWN_BOOTSTRAP_ADMIN_EMAILS:-coownprop@gmail.com}
       UPLOAD_DIR: /app/uploads
       SMTP_HOST: mailpit

@@ -2,7 +2,7 @@ import React,{useState,useEffect,useCallback} from 'react';import{createRoot}fro
 const api=async(path,method='GET',body)=>{const r=await fetch('/api'+path,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+localStorage.getItem('coown_token'),...(method==='POST'?{'Idempotency-Key':crypto.randomUUID()}:{} )},body:body===undefined?undefined:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw Error(j.error||'Request failed');return j};
 const fmt=(v,c='EUR')=>new Intl.NumberFormat('en',{style:'currency',currency:c}).format(Number(v||0)/100);
 const date=()=>new Date().toISOString().slice(0,10);
-function App(){const[token,setToken]=useState(localStorage.getItem('coown_token'));const[me,setMe]=useState(null),[users,setUsers]=useState([]),[properties,setProperties]=useState([]),[selected,setSelected]=useState(''),[detail,setDetail]=useState(null),[portfolio,setPortfolio]=useState([]),[tab,setTab]=useState('Overview'),[modal,setModal]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[form,setForm]=useState({}),[filter,setFilter]=useState(''),[screenSearch,setScreenSearch]=useState(''),[ownerDetail,setOwnerDetail]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[asof,setAsof]=useState(''),[report,setReport]=useState(null),[proofs,setProofs]=useState([]),[proofPayment,setProofPayment]=useState(''),[adminUsers,setAdminUsers]=useState([]),[adminInvitations,setAdminInvitations]=useState([]),[adminPropertyInvites,setAdminPropertyInvites]=useState([]);
+function App(){const[token,setToken]=useState(localStorage.getItem('coown_token'));const[googleConfig,setGoogleConfig]=useState(null);const[me,setMe]=useState(null),[users,setUsers]=useState([]),[properties,setProperties]=useState([]),[selected,setSelected]=useState(''),[detail,setDetail]=useState(null),[portfolio,setPortfolio]=useState([]),[tab,setTab]=useState('Overview'),[modal,setModal]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[form,setForm]=useState({}),[filter,setFilter]=useState(''),[screenSearch,setScreenSearch]=useState(''),[ownerDetail,setOwnerDetail]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[asof,setAsof]=useState(''),[report,setReport]=useState(null),[proofs,setProofs]=useState([]),[proofPayment,setProofPayment]=useState(''),[adminUsers,setAdminUsers]=useState([]),[adminInvitations,setAdminInvitations]=useState([]),[adminPropertyInvites,setAdminPropertyInvites]=useState([]);
  const refresh=useCallback(async()=>{if(!token)return;try{const [u,ps,all]=await Promise.all([api('/me'),api('/properties'),api('/users')]);setMe(u);setProperties(ps);setUsers(all);if(u.platform_role==='Platform Admin'){const [admins,invitations,propertyInvites]=await Promise.all([api('/admin/users'),api('/admin/invitations'),api('/admin/property-invitations')]);setAdminUsers(admins);setAdminInvitations(invitations);setAdminPropertyInvites(propertyInvites)}const portfolioItems=await Promise.all(ps.map(async item=>{try{return await api('/properties/'+item.id)}catch{return null}}));setPortfolio(portfolioItems.filter(Boolean));const id=selected||ps[0]?.id;if(id){setSelected(id);setDetail(await api('/properties/'+id));setProofs(await api('/properties/'+id+'/proofs'))}else setDetail(null)}catch(e){setError(e.message)}},[token,selected]);
  useEffect(()=>{refresh();const t=setInterval(refresh,5000);const f=()=>{if(!document.hidden)refresh()};document.addEventListener('visibilitychange',f);return()=>{clearInterval(t);document.removeEventListener('visibilitychange',f)}},[refresh]);
  useEffect(()=>{const onKey=e=>{if(e.key==='Escape')setModal('')};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey)},[]);
@@ -10,35 +10,42 @@ function App(){const[token,setToken]=useState(localStorage.getItem('coown_token'
    if(token)return;
    const init=async()=>{
      try{
-       const config=await api('/auth/config');
-       if(!config.google_client_id)return;
-       const renderButton=()=>{
-         window.google.accounts.id.initialize({
-           client_id:config.google_client_id,
-           callback:async response=>{
-             try{
-               const params=new URLSearchParams(location.search);
-               const invitationToken=params.get('platform_invite')||params.get('invite')||null;
-               const result=await api('/auth/google','POST',{credential:response.credential,invitation_token:invitationToken});
-               localStorage.setItem('coown_token',result.token);setToken(result.token);setError('');
-             }catch(e){setError(e.message)}
-           }
-         });
-         const button=document.getElementById('google-signin');
-         if(button){button.replaceChildren();window.google.accounts.id.renderButton(button,{theme:'outline',size:'large',text:'continue_with',shape:'rectangular',width:320})}
-       };
-       if(window.google?.accounts?.id)renderButton();
-       else{
-         const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.defer=true;
-         script.onload=()=>{
-           renderButton();
-         };
-         document.head.appendChild(script);
+       const params=new URLSearchParams(location.search);
+       const code=params.get('code');
+       if(code){
+         const state=params.get('state'),expectedState=sessionStorage.getItem('coown_google_state');
+         sessionStorage.removeItem('coown_google_state');
+         history.replaceState({},'',location.pathname);
+         if(!state||!expectedState||state!==expectedState){sessionStorage.removeItem('coown_google_invitation');throw Error('Google sign-in state did not match. Please try again.')}
+         const codeVerifier=sessionStorage.getItem('coown_google_code_verifier');
+         sessionStorage.removeItem('coown_google_code_verifier');
+         if(!codeVerifier)throw Error('Google sign-in could not be verified. Please try again.');
+         const invitationToken=sessionStorage.getItem('coown_google_invitation');
+         sessionStorage.removeItem('coown_google_invitation');
+         const result=await api('/auth/google/code','POST',{code,code_verifier:codeVerifier,redirect_uri:location.origin+'/auth/callback',invitation_token:invitationToken});
+         localStorage.setItem('coown_token',result.token);setToken(result.token);setError('');return;
        }
+       if(params.has('error')){history.replaceState({},'',location.pathname);throw Error(params.get('error_description')||'Google sign-in was cancelled or denied')}
+       setGoogleConfig(await api('/auth/config'));
      }catch(e){setError(e.message)}
    };
    init();
  },[token]);
+ const beginGoogleSignIn=async()=>{
+   if(!googleConfig?.google_oauth_ready){setError('Google OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, then restart the API.');return}
+   const randomBytes=crypto.getRandomValues(new Uint8Array(32));
+   const state=Array.from(randomBytes,b=>b.toString(16).padStart(2,'0')).join('');
+   const codeVerifier=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
+   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(codeVerifier));
+   const codeChallenge=btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+   const params=new URLSearchParams(location.search),invitationToken=params.get('platform_invite')||params.get('invite');
+   sessionStorage.setItem('coown_google_state',state);
+   sessionStorage.setItem('coown_google_code_verifier',codeVerifier);
+   if(invitationToken)sessionStorage.setItem('coown_google_invitation',invitationToken);
+   else sessionStorage.removeItem('coown_google_invitation');
+   const query=new URLSearchParams({client_id:googleConfig.google_client_id,redirect_uri:googleConfig.google_redirect_uri,response_type:'code',scope:'openid email profile',state,prompt:'select_account',code_challenge:codeChallenge,code_challenge_method:'S256'});
+   location.assign('https://accounts.google.com/o/oauth2/v2/auth?'+query.toString());
+ };
  const searchMatch=(...parts)=>!screenSearch.trim()||parts.some(x=>String(x??'').toLowerCase().includes(screenSearch.trim().toLowerCase()));
  const update=(k,v)=>setForm(f=>({...f,[k]:v}));const open=(name,defaults={})=>{setForm(defaults);setModal(name);setError('')};const submit=async(type,payload)=>{try{
    if(type==='payment'){
@@ -103,7 +110,7 @@ function App(){const[token,setToken]=useState(localStorage.getItem('coown_token'
    }
  };
  const filtered=ownerRows.filter(x=>!filter||x.user_id===filter);const totalScheduled=ins.reduce((s,x)=>s+Number(x.amount),0),totalPaid=pays.reduce((s,x)=>s+Number(x.amount),0),totalAllocated=alloc.reduce((s,x)=>s+Number(x.amount),0);
- if(!token)return <main className="auth"><div className="auth-card"><div className="brand">◈ CoOwn</div><h1>Own together. Stay in balance.</h1><p>CoOwn uses invitation-only access and Google sign-in.</p>{new URLSearchParams(location.search).has('platform_invite')&&<div className="notice">Accept your platform invitation by signing in with the invited Google email.</div>}{new URLSearchParams(location.search).has('invite')&&<div className="notice">Sign in with Google to accept this property invitation.</div>}<div id="google-signin"></div>{error&&<div className="error">{error}</div>}</div></main>;
+ if(!token)return <main className="auth"><div className="auth-card"><div className="brand">◈ CoOwn</div><h1>Own together. Stay in balance.</h1><p>CoOwn uses invitation-only access and Google sign-in.</p>{new URLSearchParams(location.search).has('platform_invite')&&<div className="notice">Accept your platform invitation by signing in with the invited Google email.</div>}{new URLSearchParams(location.search).has('invite')&&<div className="notice">Sign in with Google to accept this property invitation.</div>}<button className="primary" disabled={!googleConfig?.google_oauth_ready} onClick={beginGoogleSignIn}>{googleConfig?'Continue with Google':'Loading Google sign-in…'}</button>{googleConfig&&!googleConfig.google_oauth_ready&&<div className="error">Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the root .env, then restart the API.</div>}{error&&<div className="error">{error}</div>}</div></main>;
  const nav=me?.platform_role==='Platform Admin'?['Overview','Properties','Members','Schedules','Payments','Allocations','Settlements','Approvals','Audit','Reminders','User Management']:['Overview','Properties','Members','Schedules','Payments','Allocations','Settlements','Approvals','Audit','Reminders'];
  return <div className="layout"><aside><div className="brand">◈ CoOwn</div><small>SHARED PROPERTY</small><nav>{nav.map(n=><button key={n} className={tab===n?'active':''} onClick={()=>{setTab(n);setScreenSearch('')}}>{n}</button>)}</nav> <div className="sidebar-bottom">{me?.name}<button onClick={async()=>{try{await api('/auth/logout','POST',{})}catch{}localStorage.removeItem('coown_token');setToken(null)}}>Sign out</button></div></aside><main className="main"><header><div><div className="eyebrow">PROPERTY WORKSPACE</div><h1>{tab}</h1><p className="page-description">{{Overview:'My personal position across co-owned properties',Properties:'Browse properties and review each owner’s contributions',Members:'Co-owners, ownership shares and invitations',Schedules:'Scheduled installments and outstanding amounts',Payments:'Approved transfers and proof documents',Allocations:'How payments are applied to installments',Settlements:'Advances and reimbursements between co-owners',Approvals:'Review changes and approval status',Audit:'Recorded actions and financial history',Reminders:'Installment reminder delivery'}[tab]}</p></div><div className="head-actions">{!['Overview','Properties','Approvals'].includes(tab)&&<label className="workspace-picker">Property <select aria-label="Current property" value={selected} onChange={e=>{setSelected(e.target.value);setDetail(null);setOwnerDetail('')}}>{properties.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>}{['Payments','Schedules','Settlements','Approvals','Audit','Reminders'].includes(tab)&&<input className="screen-search" type="search" aria-label={'Search '+tab.toLowerCase()} placeholder={'Search '+tab.toLowerCase()} value={screenSearch} onChange={e=>setScreenSearch(e.target.value)}/>}<button onClick={refresh} title="Refresh current data">↻ Refresh</button> {['Overview','Properties'].includes(tab)&&<button className="primary" onClick={()=>open('property',{currency:'EUR',owners:[{user_id:me.id,bps:10000}],quorum:1})}>+ New property</button>}</div></header>{new URLSearchParams(location.search).has('invite')&&<button className="primary" onClick={()=>action(async()=>{await api('/invitations/accept','POST',{token:new URLSearchParams(location.search).get('invite')});history.replaceState({},'',location.pathname);setNotice('Invitation accepted')})}>Accept invitation</button>}{notice&&<div className="notice" onClick={()=>setNotice('')}>{notice} ×</div>}{error&&<div className="error" onClick={()=>setError('')}>{error} ×</div>}
  {!detail&&tab!=='User Management'?<section className="panel"><h2>Welcome to CoOwn</h2><p>Create a sole-owned property or add joint co-owners with ownership totaling 100%.</p><button className="primary" onClick={()=>open('property',{currency:'EUR',owners:[{user_id:me.id,bps:10000}],quorum:1})}>Create property</button></section>:<>

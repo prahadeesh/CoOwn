@@ -14,7 +14,7 @@ const db=new Pool({connectionString:process.env.DATABASE_URL});
 const secret=process.env.SESSION_SECRET||process.env.JWT_SECRET||'dev-only';
 const money=(v:any)=>{const n=Number(v);if(!Number.isFinite(n)||n<=0||Math.abs(Math.round(n*100)-n*100)>0.000001)throw Error('Enter a positive amount with at most two decimals');return Math.round(n*100)};
 const q=async(sql:string,args:any[]=[],c:any=db)=> (await c.query(sql,args)).rows;
-const fail=(msg:string)=>{throw Error(msg)};
+const fail=(msg:string):never=>{throw Error(msg)};
 const assert=(v:any,msg:string)=>{if(!v)fail(msg)};
 const auth=async(req:any,res:any,next:any)=>{try{const payload=jwt.verify((req.headers.authorization||'').replace('Bearer ',''),secret) as any;const user=(await q("SELECT u.id,u.status FROM users u JOIN user_sessions s ON s.user_id=u.id WHERE u.id=$1 AND s.id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()",[payload.id,payload.jti]))[0];assert(user&&user.status==='active','Sign in required or account suspended');req.user=user.id;req.sessionId=payload.jti;next()}catch(err:any){res.status(401).json({error:err.message==='Sign in required'||err.message==='Account suspended'?'Sign in required':err.message||'Sign in required'})}};
 const member=async(c:any,p:string,u:string)=>{const x=await q("SELECT * FROM owners WHERE property=$1 AND user_id=$2 AND status='active'",[p,u],c);assert(x.length,'You are not a property co-owner');return x[0]};
@@ -94,35 +94,26 @@ async function apply(c:any,r:any){const p=r.payload,property=r.property;const ty
 async function pairDebt(c:any,p:string,d:string,cr:string){const advances=Number((await q('SELECT COALESCE(SUM(amount),0) n FROM payments WHERE property=$1 AND payer=$2 AND beneficiary=$3',[p,cr,d],c))[0].n);const repaid=Number((await q('SELECT COALESCE(SUM(amount),0) n FROM reimbursements WHERE property=$1 AND debtor=$2 AND creditor=$3',[p,d,cr],c))[0].n);return advances-repaid}
 async function main(){const app=await NestFactory.create(Root,{cors:true});const e=app.getHttpAdapter().getInstance();e.use(require('express').json({limit:'2mb'}));
  const route=(method:string,url:string,handler:any,secure=true)=>e[method](url,...(secure?[auth]:[]),async(req:any,res:any)=>{try{res.json(await handler(req))}catch(err:any){res.status(400).json({error:err.message||'Request failed'})}});
- const google=new OAuth2Client(process.env.GOOGLE_CLIENT_ID||undefined);
+ const googleClientId=process.env.GOOGLE_CLIENT_ID||'';
+ const googleRedirectUri=process.env.GOOGLE_REDIRECT_URI||'http://localhost:3000/auth/callback';
+ const google=new OAuth2Client(googleClientId,process.env.GOOGLE_CLIENT_SECRET||undefined,googleRedirectUri);
  const adminEmails=()=>String(process.env.COOWN_BOOTSTRAP_ADMIN_EMAILS||'coownprop@gmail.com').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
- await tx(async c=>{
-   for(const email of adminEmails()){
-     const existing=(await q('SELECT id FROM users WHERE email=$1',[email],c))[0];
-     let user:any=existing||(await q("INSERT INTO users(name,email,status) VALUES($1,$2,'pending') RETURNING id",[email.split('@')[0],email],c))[0];
-     await q("INSERT INTO platform_roles(user_id,role,granted_by) VALUES($1,'Platform Admin',NULL) ON CONFLICT (user_id) DO NOTHING",[user.id],c);
-   }
- });
- const requireAdmin=async(c:any,u:string)=>{const role=(await q('SELECT role FROM platform_roles WHERE user_id=$1',[u],c))[0];assert(role?.role==='Platform Admin','Platform Admin access required')};
- const activeAdminCount=async(c:any)=>Number((await q("SELECT COUNT(*) n FROM users u JOIN platform_roles r ON r.user_id=u.id WHERE u.status='active' AND r.role='Platform Admin'",[],c))[0].n);
- route('get','/auth/config',async()=>({google_client_id:process.env.GOOGLE_CLIENT_ID||''}),false);
- route('post','/auth/google',async(r:any)=>tx(async c=>{
-   const audience=process.env.GOOGLE_CLIENT_ID;assert(audience,'Google sign-in is not configured');
-   const ticket=await google.verifyIdToken({idToken:String(r.body.credential||r.body.id_token||''),audience});
-   const payload:any=ticket.getPayload();assert(payload,'Invalid Google identity');
+ const completeGoogleSignIn=async(c:any,payload:any,invitationToken:string|null)=>{
+   assert(payload,'Invalid Google identity');
    assert(payload.email_verified===true,'Google email must be verified');
    assert(payload.iss==='accounts.google.com'||payload.iss==='https://accounts.google.com','Invalid Google issuer');
    const email=String(payload.email||'').toLowerCase(),sub=String(payload.sub||'');
    assert(email&&sub,'Google identity is missing email or subject');
    let identity=(await q("SELECT u.* FROM user_identities i JOIN users u ON u.id=i.user_id WHERE i.provider='google' AND i.provider_subject=$1",[sub],c))[0];
    let invitation:any;
+   if(invitationToken){
+     const invitationHash=crypto.createHash('sha256').update(invitationToken).digest('hex');
+     invitation=(await q("SELECT * FROM user_invitations WHERE token_hash=$1 AND status='pending' AND expires_at>now() FOR UPDATE",[invitationHash],c))[0];
+     assert(invitation,'Invitation invalid or expired');
+     assert(invitation.email.toLowerCase()===email,'Sign in using the invited Google email');
+   }
    if(!identity){
-     if(r.body.invitation_token){
-       const invitationHash=crypto.createHash('sha256').update(String(r.body.invitation_token)).digest('hex');
-       invitation=(await q("SELECT * FROM user_invitations WHERE token_hash=$1 AND status='pending' AND expires_at>now() FOR UPDATE",[invitationHash],c))[0];
-       assert(invitation,'Invitation invalid or expired');
-       assert(invitation.email.toLowerCase()===email,'Sign in using the invited Google email');
-     }else invitation=(await q("SELECT * FROM user_invitations WHERE lower(email)=$1 AND status='pending' AND expires_at>now() FOR UPDATE",[email],c))[0];
+     if(!invitation)invitation=(await q("SELECT * FROM user_invitations WHERE lower(email)=$1 AND status='pending' AND expires_at>now() FOR UPDATE",[email],c))[0];
      identity=(await q('SELECT * FROM users WHERE email=$1',[email],c))[0];
      assert(identity&&(identity.status==='active'||invitation||adminEmails().includes(email)),'This Google account is not authorized');
      if(identity.status==='suspended')fail('Account suspended');
@@ -131,11 +122,6 @@ async function main(){const app=await NestFactory.create(Root,{cors:true});const
        identity.status='active';identity.name=String(payload.name||identity.name);
      }
      await q("INSERT INTO user_identities(user_id,provider,provider_subject,verified_email) VALUES($1,'google',$2,$3) ON CONFLICT (provider,provider_subject) DO NOTHING",[identity.id,sub,email],c);
-   }
-   if(r.body.invitation_token&&!invitation){
-     const invitationHash=crypto.createHash('sha256').update(String(r.body.invitation_token)).digest('hex');
-     invitation=(await q("SELECT * FROM user_invitations WHERE token_hash=$1 AND status='pending' AND expires_at>now() FOR UPDATE",[invitationHash],c))[0];
-     assert(invitation,'Invitation invalid or expired');
    }
    if(invitation){
      assert(invitation.email.toLowerCase()===email,'Sign in using the invited Google email');
@@ -148,6 +134,33 @@ async function main(){const app=await NestFactory.create(Root,{cors:true});const
    const token=jwt.sign({id:identity.id},secret,{expiresIn:'12h',jwtid:jti});
    await q("INSERT INTO user_sessions(id,user_id,expires_at) VALUES($1,$2,now()+interval '12 hours')",[jti,identity.id],c);
    return {token,user:{id:identity.id,name:identity.name,email:identity.email,status:identity.status,platform_role:role}};
+ };
+ await tx(async c=>{
+   for(const email of adminEmails()){
+     const existing=(await q('SELECT id FROM users WHERE email=$1',[email],c))[0];
+     let user:any=existing||(await q("INSERT INTO users(name,email,status) VALUES($1,$2,'pending') RETURNING id",[email.split('@')[0],email],c))[0];
+     await q("INSERT INTO platform_roles(user_id,role,granted_by) VALUES($1,'Platform Admin',NULL) ON CONFLICT (user_id) DO NOTHING",[user.id],c);
+   }
+ });
+ const requireAdmin=async(c:any,u:string)=>{const role=(await q('SELECT role FROM platform_roles WHERE user_id=$1',[u],c))[0];assert(role?.role==='Platform Admin','Platform Admin access required')};
+ const activeAdminCount=async(c:any)=>Number((await q("SELECT COUNT(*) n FROM users u JOIN platform_roles r ON r.user_id=u.id WHERE u.status='active' AND r.role='Platform Admin'",[],c))[0].n);
+ route('get','/auth/config',async()=>({google_client_id:googleClientId,google_redirect_uri:googleRedirectUri,google_oauth_ready:Boolean(googleClientId&&process.env.GOOGLE_CLIENT_SECRET)}),false);
+ route('post','/auth/google',async(r:any)=>tx(async c=>{
+   assert(googleClientId,'Google sign-in is not configured');
+   const ticket=await google.verifyIdToken({idToken:String(r.body.credential||r.body.id_token||''),audience:googleClientId});
+   return completeGoogleSignIn(c,ticket.getPayload(),r.body.invitation_token?String(r.body.invitation_token):null);
+ }),false);
+ route('post','/auth/google/code',async(r:any)=>tx(async c=>{
+   assert(googleClientId&&process.env.GOOGLE_CLIENT_SECRET,'Google OAuth code flow is not configured; set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET');
+   assert(String(r.body.redirect_uri||'')===googleRedirectUri,'Google redirect URI does not match server configuration');
+   const code=String(r.body.code||'');assert(code.length>0&&code.length<4096,'Google authorization code is required');
+   const codeVerifier=String(r.body.code_verifier||'');
+   assert(/^[A-Za-z0-9._~-]{43,128}$/.test(codeVerifier),'Valid OAuth PKCE verifier is required');
+   const {tokens}=await google.getToken({code,codeVerifier,redirect_uri:googleRedirectUri});
+   const idToken=String(tokens.id_token||'');
+   assert(idToken,'Google did not return a verified identity token');
+   const ticket=await google.verifyIdToken({idToken,audience:googleClientId});
+   return completeGoogleSignIn(c,ticket.getPayload(),r.body.invitation_token?String(r.body.invitation_token):null);
  }),false);
  route('post','/auth/logout',async(r:any)=>{await q('UPDATE user_sessions SET revoked_at=now() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL',[r.sessionId,r.user]);return {ok:true}});
  route('get','/auth/me',async(r:any)=>{const user=(await q('SELECT id,name,email,status FROM users WHERE id=$1',[r.user]))[0];const role=(await q('SELECT role FROM platform_roles WHERE user_id=$1',[r.user]))[0]?.role||'Member';const properties=await q("SELECT p.id,p.name,p.location,p.currency FROM properties p JOIN owners o ON o.property=p.id AND o.user_id=$1 AND o.status='active'",[r.user]);return {identity:user,platform_role:role,properties}});
