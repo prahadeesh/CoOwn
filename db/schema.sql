@@ -1,8 +1,13 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
-CREATE TABLE users(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),name text NOT NULL,email text NOT NULL UNIQUE,password_hash text NOT NULL,created_at timestamptz DEFAULT now());
+CREATE TABLE users(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),name text NOT NULL,email text NOT NULL UNIQUE,status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','active','suspended')),created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now());
+CREATE TABLE user_identities(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid NOT NULL REFERENCES users(id),provider text NOT NULL DEFAULT 'google',provider_subject text NOT NULL,verified_email text NOT NULL,linked_at timestamptz DEFAULT now(),UNIQUE(provider,provider_subject));
+CREATE TABLE platform_roles(user_id uuid PRIMARY KEY REFERENCES users(id),role text NOT NULL CHECK(role IN ('Platform Admin','Member')),granted_by uuid REFERENCES users(id),granted_at timestamptz DEFAULT now());
+CREATE TABLE user_sessions(id uuid PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),expires_at timestamptz NOT NULL,revoked_at timestamptz,created_at timestamptz DEFAULT now());
+CREATE TABLE user_invitations(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),email text NOT NULL,token_hash text NOT NULL UNIQUE,invited_by uuid REFERENCES users(id),property_id uuid,role text NOT NULL DEFAULT 'Member' CHECK(role IN ('Member','Platform Admin')),status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','revoked','expired')),expires_at timestamptz NOT NULL,accepted_at timestamptz,revoked_at timestamptz,created_at timestamptz DEFAULT now());
 CREATE TABLE properties(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),name text NOT NULL,location text NOT NULL,value bigint NOT NULL CHECK(value>0),currency text NOT NULL DEFAULT 'EUR' CHECK(currency IN ('EUR','USD','INR','AED')),created_by uuid REFERENCES users(id),quorum int NOT NULL DEFAULT 1,created_at timestamptz DEFAULT now());
-CREATE TABLE owners(property uuid REFERENCES properties(id),user_id uuid REFERENCES users(id),bps int NOT NULL CHECK(bps BETWEEN 0 AND 10000),PRIMARY KEY(property,user_id));
-CREATE TABLE ownership_versions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),property uuid REFERENCES properties(id),shares jsonb NOT NULL,approved_at timestamptz DEFAULT now());
+CREATE TABLE owners(property uuid REFERENCES properties(id),user_id uuid REFERENCES users(id),bps int NOT NULL CHECK(bps BETWEEN 0 AND 10000),status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','draft')),joined_at timestamptz DEFAULT now(),PRIMARY KEY(property,user_id));
+CREATE TABLE property_memberships(property_id uuid REFERENCES properties(id),user_id uuid REFERENCES users(id),status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','pending','suspended')),joined_at timestamptz DEFAULT now(),PRIMARY KEY(property_id,user_id));
+CREATE TABLE ownership_versions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),property uuid REFERENCES properties(id),shares jsonb NOT NULL,effective_from timestamptz DEFAULT now(),effective_to timestamptz,approved_at timestamptz DEFAULT now());
 CREATE TABLE installments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),property uuid REFERENCES properties(id),label text NOT NULL,due date NOT NULL,amount bigint NOT NULL CHECK(amount>0),created_at timestamptz DEFAULT now());
 CREATE TABLE obligations(installment uuid REFERENCES installments(id),user_id uuid REFERENCES users(id),amount bigint NOT NULL CHECK(amount>=0),PRIMARY KEY(installment,user_id));
 CREATE TABLE payments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),property uuid REFERENCES properties(id),payer uuid REFERENCES users(id),beneficiary uuid REFERENCES users(id),amount bigint NOT NULL CHECK(amount<>0),ref text NOT NULL,paid_at date NOT NULL,proof uuid,corrects uuid REFERENCES payments(id),created_at timestamptz DEFAULT now());
@@ -22,5 +27,4 @@ CREATE TABLE operation_keys(actor uuid NOT NULL REFERENCES users(id), key text N
 CREATE INDEX ON proofs(payment);
 CREATE INDEX ON payments(property,paid_at);
 CREATE INDEX ON reimbursements(property,paid_at);
-
-CREATE TABLE password_resets(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid REFERENCES users(id),token_hash text UNIQUE NOT NULL,expires_at timestamptz NOT NULL,used_at timestamptz);
+CREATE INDEX ON user_invitations(lower(email),status,expires_at);
