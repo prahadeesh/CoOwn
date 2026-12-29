@@ -19,7 +19,7 @@ A new property starts at 100% ownership for its creator. To add a co-owner, edit
 
 - A sole owner posts installments and payments directly. A shared installment or change to its amount, due date, or obligation requires all other owners to approve.
 - A shared external payment and its initial allocations post together after one eligible owner verifies them. The payer and submitter cannot serve as verifier. The same check applies to reallocations, reversals, and corrected payments. If a friend already recorded the full amount of an installment, approval of another allocation against it fails without posting either the vote or the transaction.
-- A reimbursement is a transfer between two participants. The recipient confirms an entry from the payer, or the payer confirms an entry from the recipient. It changes what the participants owe each other while preserving the amount paid towards the property.
+- A reimbursement is a transfer between two participants. The recipient confirms an entry from the payer, or the payer confirms an entry from the recipient. A payment up to the payer’s own installment obligation creates no reimbursement. Only the excess funds other owners’ shares. A reimbursement settles that balance while preserving the amount paid towards the property.
 - The Activity tab shows submitted details, supporting files, the review outcome, and who confirmed it. Returned requests remain in the history. Submit a separate request to try again.
 - Ownership changes invalidate pending decisions. Existing installments retain their original share snapshots. Verified payments are the only entries counted as paid. CSV export includes balances and activity.
 

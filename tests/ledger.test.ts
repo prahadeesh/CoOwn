@@ -45,7 +45,10 @@ test('a shared payment covering only the payer’s share stays pending until ver
   assert.throws(() => review(ledger, chris, paid.id, 'approve', now), /eligible/)
   review(ledger, ben, paid.id, 'approve', now)
   assert.throws(() => review(ledger, ben, paid.id, 'approve', now), /no longer pending/)
-  assert.equal(balances(ledger.entries).installments[due.id].paid, 6_000)
+  const summary = balances(ledger.entries)
+  assert.equal(summary.installments[due.id].paid, 6_000)
+  assert.equal(summary.net[alice], 0)
+  assert.equal(summary.net[ben], 0)
 })
 
 test('the payer cannot verify an external payment somebody else entered', () => {
@@ -106,4 +109,13 @@ test('rounding keeps every minor unit and gives stable results', () => {
   const shares = [{ email: chris, bps: 3334 }, { email: alice, bps: 3333 }, { email: ben, bps: 3333 }]
   assert.deepEqual(split(2, shares), { [chris]: 1, [alice]: 1, [ben]: 0 })
   assert.deepEqual(split(2, [...shares].reverse()), split(2, shares))
+})
+
+test('a partial overpayment funds only the part above the payer’s own obligation', () => {
+  const ledger = shared()
+  const due = request(ledger, installment())
+  review(ledger, ben, due.id, 'approve', now)
+  const paid = request(ledger, payment(due.id, 7_500))
+  review(ledger, ben, paid.id, 'approve', now)
+  assert.deepEqual(balances(ledger.entries).net, { [alice]: -1500, [ben]: 1500 })
 })

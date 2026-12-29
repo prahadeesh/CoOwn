@@ -63,23 +63,30 @@ function check(condition: unknown, message: string): asserts condition {
 
 const total = (values: number[]) => values.reduce((sum, value) => sum + value, 0)
 
-export function split(cents: number, ownership: Share[]) {
-  const portions = ownership.map(({ email, bps }) => ({
-    email, amount: Math.floor(cents * bps / 10_000), remainder: cents * bps % 10_000,
-  }))
+function apportion(cents: number, weights: Record<string, number>) {
+  const denominator = BigInt(total(Object.values(weights)))
+  if (denominator === 0n) return {}
+  const portions = Object.entries(weights).map(([email, weight]) => {
+    const numerator = BigInt(cents) * BigInt(weight)
+    return { email, amount: Number(numerator / denominator), remainder: Number(numerator % denominator) }
+  })
   portions.sort((left, right) => right.remainder - left.remainder || left.email.localeCompare(right.email))
   const leftover = cents - total(portions.map(portion => portion.amount))
   for (const portion of portions.slice(0, leftover)) portion.amount++
   return Object.fromEntries(portions.map(portion => [portion.email, portion.amount]))
 }
 
+export function split(cents: number, ownership: Share[]) {
+  return apportion(cents, Object.fromEntries(ownership.map(owner => [owner.email, owner.bps])))
+}
+
 export function balances(entries: Entry[]) {
-  const installments: Record<string, { label: string; due: string; amount: number; paid: number; obligations: Record<string, number>; shares: Share[] }> = {}
+  const installments: Record<string, { label: string; due: string; amount: number; paid: number; obligations: Record<string, number>; contributions: Record<string, number> }> = {}
   const net: Record<string, number> = {}
   const adjust = (person: string, change: number) => { net[person] = (net[person] ?? 0) + change }
   for (const { id, value, shares } of entries) {
     if (value.type === 'installment' && shares) {
-      installments[id] = { ...value, paid: 0, obligations: split(value.amount, shares), shares }
+      installments[id] = { ...value, paid: 0, obligations: split(value.amount, shares), contributions: {} }
     }
   }
   const reimbursements: Extract<Money, { type: 'reimbursement' }>[] = []
@@ -94,13 +101,22 @@ export function balances(entries: Entry[]) {
         check(row, 'An allocation points to a missing installment.')
         check(row.paid + line.amount <= row.amount, 'An allocation exceeds the remaining installment balance.')
         row.paid += line.amount
-        adjust(value.payer, -line.amount)
+        row.contributions[value.payer] = (row.contributions[value.payer] ?? 0) + line.amount
       }
     }
     if (value.type === 'reimbursement') reimbursements.push(value)
   }
   for (const row of Object.values(installments)) {
-    for (const [person, fundedShare] of Object.entries(split(row.paid, row.shares))) adjust(person, fundedShare)
+    const remaining = Object.fromEntries(Object.entries(row.obligations).map(([person, obligation]) =>
+      [person, Math.max(0, obligation - (row.contributions[person] ?? 0))]))
+    let excess = 0
+    for (const [person, contribution] of Object.entries(row.contributions)) {
+      const overpaid = Math.max(0, contribution - (row.obligations[person] ?? 0))
+      adjust(person, -overpaid)
+      excess += overpaid
+    }
+    // Only money paid above someone's own installment obligation can fund another owner's share.
+    for (const [person, funded] of Object.entries(apportion(excess, remaining))) adjust(person, funded)
   }
   for (const value of reimbursements) {
     adjust(value.payer, -value.amount)
