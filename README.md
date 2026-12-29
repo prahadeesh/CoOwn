@@ -1,41 +1,36 @@
-# CoOwn — local Docker development application
+# CoOwn
 
-This is a **development build**, not a production-ready financial system. It uses React, NestJS, PostgreSQL, and Mailpit. All monetary database values are integer minor units (cents/paise); UI inputs are major units.
+CoOwn is an invite-only property ledger for friends. Each property has its own owners, shares, installments, payments, reimbursements, and decision history.
 
-## Start from scratch
+## Run locally
 
-1. Install Docker Desktop with Docker Compose.
-2. Copy `.env.example` to `.env`, set the Google OAuth client ID and client secret, and replace the example secrets.
-3. Since old development data need not be preserved, run `docker compose down -v` only when you explicitly approve erasing the previous CoOwn database and uploaded files.
-4. Run `docker compose up --build -d`.
-5. Open http://localhost:3000; Mailpit: http://localhost:8025.
-6. Configure a Google OAuth web client with `http://localhost:3000` as an authorized JavaScript origin and `http://localhost:3000/auth/callback` as an authorized redirect URI. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then sign in as `coownprop@gmail.com` to activate the bootstrap administrator. Invite additional users from User Management.
+Requirements: Node.js 20.9 or newer, PostgreSQL, and a Google OAuth web client.
 
-## Main flows
+1. Run `docker compose up -d` for local PostgreSQL, or use an existing PostgreSQL database.
+2. Copy `.env.example` to `.env.local`. Set `DATABASE_URL`, `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, and `COOWN_INITIAL_USERS`. Generate the Auth.js secret with `openssl rand -base64 32`.
+3. Register `http://localhost:3000/api/auth/callback/google` as an authorized Google OAuth redirect URI.
+4. Run `npm ci` and `npm run dev`, then open http://localhost:3000. Sign in with a verified Google account listed in `COOWN_INITIAL_USERS`. Use a comma-separated list for multiple initial users.
 
-- Create property: choose EUR (default), USD, INR or AED; choose sole ownership or add co-owners totaling 100%, then set the approval threshold.
-- Submit an installment or payment; joint-owner properties use independent approval. Sole-owner properties post validated financial actions directly with an audit event. Each owner's obligation is snapshotted at posting time.
-- Allocate payment across multiple installments; independent approval posts all lines atomically.
-- Record reimbursement from debtor to creditor, independently approved.
-- Correct a payment, reimbursement or allocation through a proposed change. Allocated payments must first have their allocations reversed/reassigned.
-- Change ownership percentages with all other owners' approval; existing installment obligations remain unchanged.
-- A co-owner proposes a property invitation; after approval, the recipient must complete platform onboarding with Google and separately accept the property invitation.
-- Reminders check due installments every hour and send email to Mailpit. Delivery history is visible in Reminders.
+CoOwn initializes its tables on first database access. This branch uses fresh tables and does not import existing CoOwn records. Use a separate database for the new app.
 
-## Automated smoke check
+## Ownership and review
 
-With Docker running, execute `node tests/smoke.mjs` using Node 20+. The smoke check verifies unauthenticated API protection and that legacy password endpoints are disabled.
+A new property starts at 100% ownership for its creator. To add a co-owner, edit ownership, enter the friend's Google account email, and set shares totaling 100%. Share the CoOwn URL with the friend after the change is approved. Google verifies the email, CoOwn shows the invitation after sign-in, and ownership takes effect after the incoming owners accept. Viewer invitations use the same acceptance flow. Former owners keep viewer access so they can see historical records and settle outstanding reimbursements.
 
-## Important known limitations
+- A sole owner posts installments and payments directly. A shared installment or change to its amount, due date, or obligation requires all other owners to approve.
+- A shared external payment and its initial allocations post together after one eligible owner verifies them. The payer and submitter cannot serve as verifier. The same check applies to reallocations, reversals, and corrected payments. If a friend already recorded the full amount of an installment, approval of another allocation against it fails without posting either the vote or the transaction.
+- A reimbursement is a transfer between two participants. The recipient confirms an entry from the payer, or the payer confirms an entry from the recipient. It changes what the participants owe each other while preserving the amount paid towards the property.
+- The Activity tab shows submitted details, supporting files, the review outcome, and who confirmed it. Returned requests remain in the history. Submit a separate request to try again.
+- Ownership changes invalidate pending decisions. Existing installments retain their original share snapshots. Verified payments are the only entries counted as paid. CSV export includes balances and activity.
 
-- Not production-ready. Google sign-in requires a configured OAuth web client and browser testing with permitted Google accounts.
-- Invitations add new members at 0% ownership; change ownership separately after acceptance.
-- Approval posting now uses property-scoped PostgreSQL advisory transaction locks. New change requests use an `Idempotency-Key` header. Concurrency behavior still requires a live PostgreSQL stress test.
-- Payment corrections now reverse dependent allocations and create replacement allocations atomically; correction chains still need database regression coverage.
-- Payment proofs can be linked to approved payments and downloaded with property authorization. Antivirus scanning and production hardening are not included.
-- Contribution period/as-of filters are implemented. Full browser and historical correction regression remain unverified.
-- SMTP delivery is best effort; a crash after SMTP accepts an email can cause duplicate sends on retry.
+Receipt uploads accept PDF, PNG, or JPEG up to 2 MB. Downloads require property access and are served as attachments. Files are stored in PostgreSQL alongside the corresponding decisions. CoOwn records transfers that happened elsewhere.
 
-## Troubleshooting
+## Deploy
 
-`docker compose logs -f api` and `docker compose logs -f web` show startup/build errors. The PostgreSQL initialization SQL runs only when the database volume is empty. `docker compose down -v` irreversibly removes local data.
+Set `AUTH_URL` to the deployed HTTPS origin and register its `/api/auth/callback/google` URL with Google. Use a PostgreSQL connection string supplied by your host, a fresh Auth.js secret, and a database with backups enabled. Run `npm ci`, `npm run build`, and `npm start`.
+
+To send optional reminders, configure `RESEND_API_KEY`, `COOWN_REMINDER_FROM` (a verified sender), and `AUTH_URL` in your job environment. Schedule `npm run reminders` daily. It sends one reminder per owner and due date for posted installments due in the next seven days that still have an outstanding balance.
+
+## Verify
+
+Use `npm test` for ledger rules and `npm run build` for TypeScript and the production bundle.

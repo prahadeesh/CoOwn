@@ -1,0 +1,13 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: coown
+      POSTGRES_PASSWORD: coown
+      POSTGRES_DB: coown
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - coown-db:/var/lib/postgresql/data
+volumes:
+  coown-db:
