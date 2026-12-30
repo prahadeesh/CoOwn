@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { balances, type Action, type Decision, type Property } from '../lib/ledger'
+import { balances, isMemberRecipient, type Action, type Decision, type Property } from '../lib/ledger'
 
 type Overview = {
   actor: string
@@ -144,7 +144,7 @@ function PropertyOverview({ property, actor, owner, edit }: {
   return <>
     <div className="metrics">
       <Metric label="Outstanding installments" value={cash(outstanding, currency)} />
-      <Metric label="Paid to date" value={cash(paid, currency)} />
+      <Metric label="Property payments to date" value={cash(paid, currency)} />
       <Metric label={balance > 0 ? 'You owe co-owners' : balance < 0 ? 'Co-owners owe you' : 'Your reimbursement balance'}
         value={cash(Math.abs(balance), currency)} />
     </div>
@@ -154,11 +154,16 @@ function PropertyOverview({ property, actor, owner, edit }: {
           <button disabled={!outstanding} onClick={() => edit({ type: 'payment' })}>Record payment</button></div>}
       </div>
       {!rows.length ? <p className="empty">No posted installments yet.</p> : <div className="table-scroll"><table>
-        <thead><tr><th>Installment</th><th>Due</th><th>Total</th><th>Outstanding</th>{owner && <th>Action</th>}</tr></thead>
+        <thead><tr><th>Installment</th><th>Due</th><th>Installment total</th><th>Property balance</th>{owner && <th>Action</th>}</tr></thead>
         <tbody>{rows.map(([id, row]) => <tr key={id}><td><strong>{row.label}</strong>
-          {actor in row.obligations && <small>Your scheduled share · {cash(row.obligations[actor], currency)}</small>}</td>
+          {actor in row.obligations && <>
+            <small>Your installment share · {cash(row.obligations[actor], currency)}</small>
+            <small>You paid directly · {cash(row.contributions[actor] ?? 0, currency)}</small>
+          </>}
+          {Object.entries(row.contributions).filter(([payer]) => payer !== actor).map(([payer, paid]) =>
+            <small key={payer}>{displayPerson(payer)} paid · {cash(paid, currency)}</small>)}</td>
           <td>{calendar(row.due)}</td><td>{cash(row.amount, currency)}</td>
-          <td>{row.amount === row.paid ? <span className="status posted">Paid</span> : cash(row.amount - row.paid, currency)}</td>
+          <td>{row.amount === row.paid ? <span className="status posted">Property paid</span> : cash(row.amount - row.paid, currency)}</td>
           {owner && <td><button className="text-button" onClick={() => edit({ type: 'correction', target: id })}>Correct</button></td>}
         </tr>)}</tbody></table></div>}
     </section>
@@ -188,7 +193,9 @@ function PropertyOverview({ property, actor, owner, edit }: {
           if (value.type === 'installment') return null
           const canCorrect = value.type === 'payment' ? owner : [value.payer, value.recipient].includes(actor)
           return <li key={entry.id}><span><strong>{cash(value.amount, currency)} · {typeNames[value.type]}</strong>
-            <small>{displayPerson(value.payer)} → {value.recipient} · {calendar(value.date)}</small></span>
+            <small>{displayPerson(value.payer)} → {value.recipient} · {calendar(value.date)}</small>
+            {value.type === 'payment' && isMemberRecipient(value.recipient, value.payer, ledger) &&
+              <small>Owner listed as payee. Review and correct this entry.</small>}</span>
             {canCorrect && <span className="actions">{value.type === 'payment' &&
               <button className="text-button" onClick={() => edit({ type: 'allocation', target: entry.id })}>Reallocate</button>}
               <button className="text-button" onClick={() => edit({ type: 'correction', target: entry.id })}>Correct</button></span>}
@@ -392,7 +399,7 @@ function EntryForm({ property, actor, editor, error, busy, close, save }: {
             <input type="date" name="date" required defaultValue={source ? source.type === 'installment' ? source.due : source.date : today()} />
           </Field><Field label={`Amount (${property?.currency})`}>{amountInput('amount', source?.amount)}</Field></div>
         </>}
-        {effective === 'payment' && <Field label="Paid to"><input name="recipient" required maxLength={150}
+        {effective === 'payment' && <Field label="External payee"><input name="recipient" placeholder="e.g. roofing contractor" required maxLength={150}
           defaultValue={source?.type === 'payment' ? source.recipient : ''} /></Field>}
         {effective === 'reimbursement' && (source?.type === 'reimbursement' ?
           <p>{source.payer} → {source.recipient}</p> : <div className="columns">

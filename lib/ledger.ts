@@ -136,6 +136,11 @@ function effectiveAction(ledger: Ledger, change: Action) {
   return change
 }
 
+export function isMemberRecipient(recipient: string, payer: string, ledger: Ledger) {
+  const address = recipient.trim().toLowerCase()
+  return address === payer || ledger.owners.some(owner => owner.email === address) || ledger.viewers.includes(address)
+}
+
 function apply(ledger: Ledger, decision: Decision) {
   const change = decision.action
   const owners = ledger.owners.map(owner => owner.email)
@@ -168,6 +173,8 @@ function apply(ledger: Ledger, decision: Decision) {
     } else revised = change.replacement
     check(!revised || revised.type === original.value.type, 'A correction must keep the original record type.')
     if (revised?.type === 'payment' && original.value.type === 'payment') {
+      check(!isMemberRecipient(revised.recipient, revised.payer, ledger),
+        'Enter the external payee. Transfers between owners belong under Reimbursements.')
       check(revised.payer === original.value.payer, 'Reverse the payment before recording it under another payer.')
     }
     if (revised?.type === 'reimbursement' && original.value.type === 'reimbursement') {
@@ -193,6 +200,10 @@ function apply(ledger: Ledger, decision: Decision) {
         revised ? [{ ...entry, id: decision.id, value: revised }] : [])
     }
   } else {
+    if (change.type === 'payment') {
+      check(!isMemberRecipient(change.recipient, change.payer, ledger),
+        'Enter the external payee. Transfers between owners belong under Reimbursements.')
+    }
     if (change.type === 'reimbursement') {
       const { net } = balances(entries)
       check(change.payer !== change.recipient && (net[change.payer] ?? 0) >= change.amount &&

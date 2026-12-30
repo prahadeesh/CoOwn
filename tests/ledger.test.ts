@@ -119,3 +119,33 @@ test('a partial overpayment funds only the part above the payer’s own obligati
   review(ledger, ben, paid.id, 'approve', now)
   assert.deepEqual(balances(ledger.entries).net, { [alice]: -1500, [ben]: 1500 })
 })
+
+
+test('the property can be paid in full while one owner has paid nothing directly', () => {
+  const ledger = shared()
+  const due = request(ledger, installment())
+  review(ledger, ben, due.id, 'approve', now)
+  const transfer = payment(due.id)
+  assert.equal(transfer.type, 'payment')
+  if (transfer.type !== 'payment') throw new Error('Expected a payment.')
+  const recorded = request(ledger, { ...transfer, payer: ben }, ben)
+  review(ledger, alice, recorded.id, 'approve', now)
+  const summary = balances(ledger.entries)
+  const row = summary.installments[due.id]
+  assert.equal(row.paid, 10_000)
+  assert.equal(row.obligations[alice], 6_000)
+  assert.equal(row.contributions[alice], undefined)
+  assert.equal(row.contributions[ben], 10_000)
+  assert.equal(summary.net[alice], 6_000)
+})
+
+test('property payments reject owner emails as the external payee', () => {
+  const ledger = shared()
+  const due = request(ledger, installment())
+  review(ledger, ben, due.id, 'approve', now)
+  const transfer = payment(due.id)
+  if (transfer.type !== 'payment') throw new Error('Expected a payment.')
+  for (const recipient of [alice, ben.toUpperCase()]) {
+    assert.throws(() => request(ledger, { ...transfer, recipient }), /external payee/)
+  }
+})
